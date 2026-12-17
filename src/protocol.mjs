@@ -1,29 +1,29 @@
 // ============================================================================
-// Tenda Nova — локальный протокол мастер-точки (TCP 9000)
+// Tenda Nova — master node local protocol (TCP 9000)
 //
-// Формат кадра (из разбора дампов PCAPdroid от 17.12.2026):
-//   +0  24 00      магия "$\0"
-//   +2  T S        T: 0x07 запрос / 0x06 ответ;  S: seq 0x80+ (эхо-нумерация)
-//   +4  00 d5      константа (версия/флаги, во всех кадрах одинакова)
-//   +6  LL LL      длина payload, big-endian
+// Frame format (from PCAPdroid dumps captured on 2026-12-17):
+//   +0  24 00      magic "$\0"
+//   +2  T S        T: 0x07 request / 0x06 response;  S: seq 0x80+ (echoed)
+//   +4  00 d5      constant (version/flags, identical in every frame)
+//   +6  LL LL      payload length, big-endian
 //   +8  cmd        u32 LE   (0x0001, 0x0011, 0x0018, 0x0113, 0x0118 …)
-//   +12 id         u32 LE   (1 у клиента, 0 у сервера)
+//   +12 id         u32 LE   (1 from client, 0 from server)
 //   +16 payload    protobuf
 //
-// Команды:
-//   0x0001 GetBaseInfo  — ответ: proto { f1: статус, f2: { f1: SN, … f8: режим, f9: имя } }
-//   0x0011 GetNodeStatus— до входа отвечает статусом 18 («требуется вход»)
-//   0x0018 GetLoginMode — ответ: 4Б статус (LE) + proto { f1: режим } (2 = аккаунт Tenda)
-//   0x0113 GetWifiInfo  — ответ: 4Б статус + proto { f1: [ { f1: приоритет, f2: SSID, f3: пароль } … ] }
-//   0x0118 Login        — запрос proto { f1: "<md5hex32>", f2: "" };
-//                         ответ: 4Б статус: 0 — успех, -1 — неверный хеш, 18 — требуется вход
+// Commands:
+//   0x0001 GetBaseInfo  — response: proto { f1: status, f2: { f1: SN, … f8: mode, f9: name } }
+//   0x0011 GetNodeStatus— before login returns status 18 ("login required")
+//   0x0018 GetLoginMode — response: 4B status (LE) + proto { f1: mode } (2 = Tenda account)
+//   0x0113 GetWifiInfo  — response: 4B status + proto { f1: [ { f1: priority, f2: SSID, f3: password } … ] }
+//   0x0118 Login        — request proto { f1: "<md5hex32>", f2: "" };
+//                         response: 4B status: 0 — success, -1 — invalid hash, 18 — login required
 // ============================================================================
 
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
-// Похож ли буфер на текст (печатные ASCII, \t\n\r или корректный UTF-8)
+// Does the buffer look like text (printable ASCII, \t\n\r or valid UTF-8)?
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 function isText(b) {
   if (!b.length) return true;
@@ -47,23 +47,23 @@ export const CMD = {
 
 const CMD_NAMES = Object.fromEntries(Object.entries(CMD).map(([k, v]) => [v, k]));
 
-// --- кадры ------------------------------------------------------------------
+// --- frames -----------------------------------------------------------------
 
-// Запрос: seq выбирается сами (0x80+n), payload — protobuf
+// Request: seq is chosen by us (0x80+n), payload is protobuf
 export function encodeRequest(cmd, seq, payload = null) {
   const body = payload ?? Buffer.alloc(0);
   const head = Buffer.alloc(16);
   MAGIC.copy(head, 0);
-  head[2] = 0x07;                     // запрос
+  head[2] = 0x07;                     // request
   head[3] = seq & 0xff;
-  head[4] = 0x00; head[5] = 0xd5;     // константа из дампов
+  head[4] = 0x00; head[5] = 0xd5;     // constant from captures
   head.writeUInt16BE(body.length, 6);
   head.writeUInt32LE(cmd, 8);
-  head.writeUInt32LE(1, 12);          // 1 = кадр клиента
+  head.writeUInt32LE(1, 12);          // 1 = client frame
   return Buffer.concat([head, body]);
 }
 
-// Разбор входного потока на кадры (поток = конкатенация payload'ов одного направления)
+// Split an incoming stream into frames (a stream = concatenated payloads of one direction)
 export function* iterateFrames(stream) {
   let o = 0;
   while (o + 16 <= stream.length) {
@@ -76,14 +76,14 @@ export function* iterateFrames(stream) {
     const len = stream.readUInt16BE(o + 6);
     const cmd = stream.readUInt32LE(o + 8);
     const id = stream.readUInt32LE(o + 12);
-    if (o + 16 + len > stream.length) break; // ждём остальное
+    if (o + 16 + len > stream.length) break; // wait for the rest
     const payload = stream.subarray(o + 16, o + 16 + len);
     o += 16 + len;
     yield { type, seq, magic2, cmd, id, payload };
   }
 }
 
-// --- protobuf: минимум для сообщений протокола ------------------------------
+// --- protobuf: bare minimum for protocol messages ----------------------------
 
 export function pbTag(field, wire) { return (field << 3) | wire; }
 
@@ -100,7 +100,7 @@ export function pbString(field, str) {
   return Buffer.concat([Buffer.from([pbTag(field, 2)]), pbVarint(s.length), s]);
 }
 
-// Декодер protobuf в дерево: { field: [ значения ] }; строки — utf8, вложенные — объекты
+// Protobuf decoder into a tree: { field: [ values ] }; strings — utf8, nested — objects
 export function pbDecode(buf, depth = 0) {
   const out = { fields: {} };
   let o = 0;
@@ -113,7 +113,7 @@ export function pbDecode(buf, depth = 0) {
     const wire = Number(tag.v & 7n);
     if (wire === 0) {
       const v = readPbVarint(buf, o); o = v.o;
-      // int64-семантика: значения >= 2^63 — отрицательные
+      // int64 semantics: values >= 2^63 are negative
       const val = tag.v < 0n ? tag.v : (v.v >= 1n << 63n ? BigInt.asIntN(64, v.v) : v.v);
       push(out, field, pbNum(val));
     } else if (wire === 2) {
@@ -139,7 +139,7 @@ export function pbDecode(buf, depth = 0) {
   }
   return out;
 }
-// BigInt -> Number там, где безопасно
+// BigInt -> Number where safe
 function pbNum(v) {
   if (typeof v === 'bigint') {
     return v >= -9007199254740991n && v <= 9007199254740991n ? Number(v) : v.toString();
@@ -166,30 +166,30 @@ function looksProto(buf) {
   return field > 0 && field < 32 && wire !== 3 && wire !== 4 && wire < 6;
 }
 
-// --- статус-коды (LE int32 в начале ответа или proto f1) ---------------------
+// --- status codes (LE int32 at the start of the response or proto f1) --------
 
 export function readStatusLE(payload) {
   if (payload.length >= 4) return payload.readInt32LE(0);
   return null;
 }
-// Ответ 0x0118 — целиком 4Б статус; ответы 0x0018/0x0113 — 4Б статус + proto
+// 0x0118 response — a 4B status only; 0x0018/0x0113 responses — 4B status + proto
 export function splitStatusAndProto(payload) {
   return { status: payload.readInt32LE(0), proto: payload.subarray(4) };
 }
 
-// --- хеши пароля -------------------------------------------------------------
+// --- password hashes ---------------------------------------------------------
 //
-// Из дампов: приложение шлёт ДВА 32-символьных md5-подобных хеша подряд:
-//   первый  -> статус -1,
-//   второй  -> статус 0 (успех, принимает прошивка).
-// Оба вычисляются локально — это fallback двух схем хеширования.
+// From the captures: the app sends TWO 32-char md5-like hashes in a row:
+//   first  -> status -1,
+//   second -> status 0 (success, accepted by the firmware).
+// Both are computed locally — a fallback of two hashing schemes.
 //
-// При входе через аккаунт Tenda (режим 2) хеш привязан к облачной сессии
-// приложения, поэтому клиент принимает готовый хеш-«токен» — его можно снять
-// перехватом пакетов (PCAPdroid) и использовать как есть.
+// When signed in with a Tenda account (mode 2), the hash is tied to the app's
+// cloud session, so the client accepts a ready-made hash "token" — capture it
+// with a packet sniffer (PCAPdroid) and use it as-is.
 //
-// Для исследователей: `verify` подбирает известные формулы (md5 c солями)
-// против ВАШЕГО захваченного токена — офлайн, роутер не нужен.
+// For researchers: `verify` tries known formulas (md5 with salts) against
+// YOUR captured token — offline, no router needed.
 
 const md5hex = s => crypto.createHash('md5').update(s, 'utf8').digest('hex');
 
@@ -213,7 +213,7 @@ export function hashCandidates(password, { sn = '', name = '' } = {}) {
   return list;
 }
 
-// Проверка: возвращает { '<совпавший хеш>': [кандидаты] }
+// Check: returns { '<matching hash>': [candidates] }
 export function verifyPassword(password, targets, opts) {
   const hits = {};
   for (const c of hashCandidates(password, opts)) {
@@ -225,7 +225,7 @@ export function verifyPassword(password, targets, opts) {
   return hits;
 }
 
-// --- клиент ------------------------------------------------------------------
+// --- client ------------------------------------------------------------------
 
 export class NovaClient {
   constructor({ host = '192.168.5.1', port = 9000, timeoutMs = 5000 } = {}) {
@@ -267,13 +267,13 @@ export class NovaClient {
       const len = this.buffer.readUInt16BE(6);
       const cmd = this.buffer.readUInt32LE(8);
       const id = this.buffer.readUInt32LE(12);
-      if (this.buffer.length < 16 + len) return; // ждём остальное
+      if (this.buffer.length < 16 + len) return; // wait for the rest
       const payload = this.buffer.subarray(16, 16 + len);
       this.buffer = this.buffer.subarray(16 + len);
       const frame = { type, seq, magic2, cmd, id, payload };
       const waiter = this.pending.get(seq);
       if (waiter) { this.pending.delete(seq); waiter.resolve(frame); }
-      else console.warn(`[tenda] незапрошенный кадр: type=0x${type.toString(16)} seq=0x${seq.toString(16)} cmd=0x${cmd.toString(16)} len=${len}`);
+      else console.warn(`[tenda] unsolicited frame: type=0x${type.toString(16)} seq=0x${seq.toString(16)} cmd=0x${cmd.toString(16)} len=${len}`);
     }
   }
 
@@ -294,7 +294,7 @@ export class NovaClient {
   }
 }
 
-// --- удобные команды ---------------------------------------------------------
+// --- convenience helpers -----------------------------------------------------
 
 export function buildLoginPayload(hashHex) {
   // proto { f1: "<32-hex>", f2: "" }

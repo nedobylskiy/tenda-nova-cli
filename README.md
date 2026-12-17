@@ -1,79 +1,79 @@
 # tenda-nova-cli
 
-Консольный Node.js-клиент для локального управления меш-системами **Tenda Nova** — той же
-протокольной shim'ой, что использует штатное приложение Tenda WiFi, но с компьютера
-(у Mesh5 нет веб-интерфейса и подключение только через мобильное приложение).
+A Node.js console client for locally managing **Tenda Nova** mesh systems — speaking the same
+protocol shim as the official Tenda WiFi app, but from a computer
+(the Mesh5 has no web UI; the only official way in is the mobile app).
 
-> ⚠️ **Протестировано только на Tenda Mesh5**, прошивка `V1.0.0.41`.
-> На других моделях/прошивках формат кадров и набор команд могут отличаться.
-> Точнее не завезли: у этой модели в прошивке физически нет части «типичных» функций
-> роутера (см. [PROTOCOL.md](PROTOCOL.md#карта-возможностей-прошивки-base-info--modes)).
+> ⚠️ **Tested on Tenda Mesh5 only**, firmware `V1.0.0.41`.
+> Other models/firmwares may use a different frame format and command set.
+> Also note: this model's firmware physically lacks some "typical" router features
+> (see [PROTOCOL.md](PROTOCOL.md#firmware-capability-map-base-info--modes)).
 
-## Как это работает
+## How it works
 
-Штатное приложение общается с мастер-точкой меша по **TCP-порту 9000** в открытую:
-кадры `$\0…` с protobuf-полезной нагрузкой. Клиент повторяет протокол — тот же вход,
-те же запросы, что делает приложение. Полный разбор протокола — [PROTOCOL.md](PROTOCOL.md).
+The official app talks to the mesh master node over **TCP port 9000** in plaintext:
+`$\0…` frames carrying protobuf payloads. This client replicates the protocol — the same
+login and the same requests the app makes. Full protocol breakdown — [PROTOCOL.md](PROTOCOL.md).
 
-## Как получить хеш-токен (перехват пакетов)
+## Getting a hash token (packet capture)
 
-Для входа в роутер нужен 32-символьный **хеш-токен**: именно его приложение Tenda WiFi
-отправляет роутеру при локальной авторизации (команда `0x1801`). При входе через
-аккаунт Tenda этот хеш привязан к облачной сессии, поэтому клиент принимает его
-как есть — снимите его перехватом трафика:
+Logging in requires a 32-character **hash token**: that is exactly what the Tenda WiFi app
+sends to the router for local authorization (command `0x1801`). When signed in with a Tenda
+account, this hash is tied to the app's cloud session, so the client accepts it as-is —
+capture it by sniffing traffic:
 
-1. Установите на Android **[PCAPdroid](https://github.com/emanuele-f/PCAPdroid)** и включите захват пакетов.
-2. Откройте приложение Tenda WiFi и дождитесь входа в сеть (главный экран с узлами).
-3. Остановите захват и сохраните `.pcap`-файл.
-4. Извлеките токен из дампа:
-
-   ```bash
-   node src/tenda-nova.mjs extract PCAPdroid_дата.pcap
-   ```
-
-   В дампе обычно две попытки входа: первая отклоняется (`статус -1`), вторая
-   принимается (`статус 0`) — она и помечается как рабочий токен.
-5. Используйте токен:
+1. Install **[PCAPdroid](https://github.com/emanuele-f/PCAPdroid)** on Android and start capturing packets.
+2. Open the Tenda WiFi app and wait until it signs in to the network (main screen with the nodes).
+3. Stop the capture and save the `.pcap` file.
+4. Extract the token from the dump:
 
    ```bash
-   node src/tenda-nova.mjs info --host 192.168.5.1 --hash <ваш_токен>
+   node src/tenda-nova.mjs extract PCAPdroid_date.pcap
    ```
 
-Хеш-токен — это **учётные данные**: не публикуйте его нигде. Токен работает на
-текущей прошивке; после обновления микропрограммы может измениться — снимите дамп заново.
-Вместо `--hash` можно задать переменную окружения `TENDA_NOVA_HASH`.
+   The dump usually contains two login attempts: the first is rejected (`status -1`), the second
+   is accepted (`status 0`) — the latter is marked as the working token.
+5. Use the token:
 
-## Команды
+   ```bash
+   node src/tenda-nova.mjs info --host 192.168.5.1 --hash <your_token>
+   ```
 
-| Команда | Что делает |
+The hash token is a **credential**: do not publish it anywhere. A token is valid for the
+current firmware; after a firmware update it may change — capture a fresh dump.
+You can set the `TENDA_NOVA_HASH` environment variable instead of passing `--hash`.
+
+## Commands
+
+| Command | What it does |
 |---|---|
-| `extract <файл.pcap>` | вытащить хеш-токены из дампа PCAPdroid |
-| `info --hash <hex>` | вход: узлы + версии прошивок, клиенты, Wi-Fi, карта функций |
-| `features --hash <hex>` | какие функции поддерживает прошивка (битовая карта модулей) |
-| `clients --hash <hex>` | таблица подключённых устройств (IP, MAC, имя, узел, RSSI) |
-| `verify --password <pw> --hash <hex>` | офлайн-подбор формулы хеша от пароля (для исследований) |
-| `raw <cmdHex> --payload <hex>` | произвольная команда протокола |
+| `extract <file.pcap>` | pull hash tokens out of a PCAPdroid dump |
+| `info --hash <hex>` | log in: nodes + firmware versions, clients, Wi-Fi, feature map |
+| `features --hash <hex>` | which features the firmware supports (module bitmask map) |
+| `clients --hash <hex>` | connected devices table (IP, MAC, hostname, node, RSSI) |
+| `verify --password <pw> --hash <hex>` | offline search for the password hash formula (for research) |
+| `raw <cmdHex> --payload <hex>` | send an arbitrary protocol command |
 
-## Требования
+## Requirements
 
-- Node.js ≥ 18, внешних зависимостей нет.
-- Компьютер в локальной сети меша (мастер-точка по умолчанию `192.168.5.1`).
+- Node.js ≥ 18, no external dependencies.
+- A computer on the mesh LAN (master node defaults to `192.168.5.1`).
 
-## Возможный вывод
+## Sample output
 
 ```
-# Узлы сети:
-  • Гостиная — V1.0.0.41(10124) [MW5Gv1.1 192.168.5.1 xx:xx:…] мастер, доступен
-  • Кабинет — V1.0.0.41(10124) [MW5Gv1.1 192.168.5.25 …] точка, доступен
-  • Подвал — (нет — офлайн)
+# Nodes:
+  • Living room — V1.0.0.41(10124) [MW5Gv1.1 192.168.5.1 xx:xx:…] master, available
+  • Office — V1.0.0.41(10124) [MW5Gv1.1 192.168.5.25 …] satellite, available
+  • Basement — (none — offline)
 ```
 
-## Безопасность и этика
+## Security and ethics
 
-- Клиент читает только те данные, что и штатное приложение; команды записи в этот набор
-  не входят.
-- Хеш-токен и дампы трафика — конфиденциальные данные: не публикуйте их в issues/PR.
+- The client only reads the same data the official app reads; write commands (changing settings)
+  are not part of this toolset.
+- Hash tokens and traffic dumps are confidential: never post them in issues/PRs.
 
-## Лицензия
+## License
 
-MIT — см. [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

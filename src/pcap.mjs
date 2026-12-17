@@ -1,13 +1,13 @@
-// Извлечение токенов входа (cmd 0x0118) из дампа PCAPdroid (.pcap)
+// Extract login tokens (cmd 0x0118) from a PCAPdroid capture (.pcap)
 import fs from 'node:fs';
 
 function parsePcapHeader(buf) {
-  if (buf.length < 24) throw new Error('файл слишком мал для pcap');
+  if (buf.length < 24) throw new Error('file is too small to be a pcap');
   const magic = buf.readUInt32BE(0);
   let swap = false;
   if (magic === 0xa1b2c3d4 || magic === 0xa1b23c4d) swap = false;
   else if (magic === 0xd4c3b2a1 || magic === 0x4d3cb2a1) swap = true;
-  else throw new Error('это не pcap-файл (magic ' + magic.toString(16) + '); PCAPdroid сохраняет классический .pcap');
+  else throw new Error('not a pcap file (magic ' + magic.toString(16) + '); PCAPdroid saves classic .pcap');
   const linktype = buf.readUInt32LE(20);
   return { linktype };
 }
@@ -43,11 +43,11 @@ function parseTcp(d, o) {
   return { sport, dport, off: o + doff };
 }
 
-// reassemble TCP-поток по порту 9000, вернуть { client: Buffer, server: Buffer }
+// Reassemble TCP streams on port 9000, return { client: Buffer, server: Buffer }
 function reassembleStreams(pkts, linktype, port) {
   const flows = new Map();
   for (const d of pkts) {
-    const ipOff = (linktype === 101 || linktype === 12) ? 0 : 14; // raw IP или Ethernet
+    const ipOff = (linktype === 101 || linktype === 12) ? 0 : 14; // raw IP or Ethernet
     const ip = parseIp(d, ipOff);
     if (!ip || ip.proto !== 6) continue;
     const t = parseTcp(d, ip.off);
@@ -66,7 +66,7 @@ function reassembleStreams(pkts, linktype, port) {
   }));
 }
 
-// protobuf { f1: string } — декодер только для запроса входа
+// protobuf { f1: string } — decoder just for the login request
 function parseLoginRequest(payload) {
   // 0a <len> <hash> 12 00
   if (payload.length < 3 || payload[0] !== 0x0a) return null;
@@ -83,7 +83,7 @@ export function extractLoginTokens(pcapPath) {
   const streams = reassembleStreams(pkts, linktype, 9000);
   const results = [];
   for (const { client, server } of streams) {
-    // запросы: кадры type 0x07; ответы: type 0x06
+    // requests: frame type 0x07; responses: frame type 0x06
     let o = 0;
     const requests = new Map(); // seq -> { cmd, payload }
     while (o + 16 <= client.length) {
