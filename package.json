@@ -1,0 +1,26 @@
+{
+  "name": "tenda-nova-cli",
+  "version": "0.1.0",
+  "description": "Console client for Tenda Nova mesh systems (local TCP 9000 protocol)",
+  "type": "module",
+  "bin": {
+    "tenda-nova": "src/tenda-nova.mjs"
+  },
+  "scripts": {
+    "info": "node src/tenda-nova.mjs info",
+    "clients": "node src/tenda-nova.mjs clients",
+    "features": "node src/tenda-nova.mjs features"
+  },
+  "keywords": [
+    "tenda",
+    "nova",
+    "mesh",
+    "router",
+    "cli",
+    "pcapdroid"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

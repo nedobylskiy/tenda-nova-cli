@@ -1,0 +1,7 @@
+node_modules/
+*.pcap
+*.pcapng
+*.log
+*.bin
+.DS_Store
+Thumbs.db
